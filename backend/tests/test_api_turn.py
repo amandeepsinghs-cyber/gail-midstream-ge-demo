@@ -87,3 +87,24 @@ def test_management_report_endpoint_and_voice_prompt():
     r2 = client.post("/api/report/build", json={"persona": "director_marketing"})
     assert r2.status_code == 200
     assert r2.json()["screen_id"] == "management_report"
+
+
+def test_hinglish_supply_gap_and_dynamic_one_year_history():
+    # Regression for real voice transcript: "Supply gap dikhao."
+    r_gap = client.post("/api/turn", json={"query": "Supply gap dikhao."})
+    assert r_gap.status_code == 200
+    assert r_gap.json()["screen_id"] == "q1_gap"
+
+    # Even if rephrased with "trend", supply gap must still win over history
+    r_gap2 = client.post("/api/turn", json={"query": "Show winter supply gap trend"})
+    assert r_gap2.status_code == 200
+    assert r_gap2.json()["screen_id"] == "q1_gap"
+
+    # Regression for real voice transcript: "Okay, just show me the price for the past one year."
+    r_1y = client.post("/api/turn", json={"query": "Okay, just show me the price for the past one year."})
+    assert r_1y.status_code == 200
+    body = r_1y.json()
+    assert body["screen_id"] == "q4_history"
+    assert "1-Year" in body["title"]
+    assert "52 weeks" in body["subtitle"]
+    assert "past 1 year" in body["spoken_summary"]

@@ -76,8 +76,23 @@ def build_gail_live_tools() -> List[types.Tool]:
             properties={
                 "query": types.Schema(
                     type="STRING",
-                    description="The user's question or follow-up instruction in full.",
-                )
+                    description="The user's exact question or follow-up instruction in full.",
+                ),
+                "topic": types.Schema(
+                    type="STRING",
+                    description=(
+                        "Optional exact screen topic when clear: 'q1_gap' (winter supply gap / Qatar FM), "
+                        "'q2_position' (Dahej inventory / SAP orders / deadlines), 'q3_market' (live gas prices / contracts), "
+                        "'q4_history' (historical gas prices for 6m/1y/2y/3y/5y), 'q5_outlook' (analyst forecasts), "
+                        "'q6_montecarlo' (Monte Carlo lock-in now vs buy later), 'q7_approval' (approval memo & SAP PR), "
+                        "'q8_pipeline' (HVJ SARIMAX pipeline check), 'management_report' (full 8-section management report), "
+                        "or 'architecture' (Google Cloud architecture)."
+                    ),
+                ),
+                "history_window_months": types.Schema(
+                    type="INTEGER",
+                    description="For price history queries, the requested lookback window in months (e.g. 6, 12 for 1 year, 24, 36, 60 for 5 years).",
+                ),
             },
             required=["query"],
         ),
@@ -179,10 +194,27 @@ class GailLiveSessionManager:
         await self.send_json({"type": "tool_call_start", "name": name, "args": args})
         if name == "ask_gail":
             query = str(args.get("query") or "")
+            topic = str(args["topic"]) if args.get("topic") else None
+            raw_months = args.get("history_window_months")
+            history_months = int(raw_months) if raw_months is not None else None
             contract = await execute_turn_async(
-                query, session_id=self.session_id, persona=self.persona, language=self.language
+                query,
+                session_id=self.session_id,
+                persona=self.persona,
+                language=self.language,
+                topic=topic,
+                history_window_months=history_months,
             )
             ms = int((time.perf_counter() - t0) * 1000)
+            logger.info(
+                "[%s] ask_gail query=%r topic=%r months=%r -> %s (%d ms)",
+                self.session_id,
+                query,
+                topic,
+                history_months,
+                contract.screen_id,
+                ms,
+            )
             await self.send_json({"type": "tool_call_done", "name": name, "latency_ms": ms})
             await self.send_json({"type": "contract", "payload": contract.model_dump()})
             return {"spoken_summary": contract.spoken_summary, "screen_id": contract.screen_id}

@@ -1,12 +1,8 @@
 import {
-  CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
   FileText,
-  HelpCircle,
-  MessageSquare,
+  Layers,
   Moon,
-  Presentation,
+  PanelLeftOpen,
   Shield,
   SlidersHorizontal,
   Sun,
@@ -14,13 +10,13 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import { ApprovalMemoModal } from './components/ApprovalMemoModal';
 import { CanvasPanel } from './components/CanvasPanel';
-import { ChatMessage, ConversationPanel } from './components/ConversationPanel';
-import { VoiceOrb } from './components/VoiceOrb';
+import { ChatComposer } from './components/ChatComposer';
+import { ChatMessage, ChatSession, DemoStep, Sidebar } from './components/Sidebar';
 import { WhatIfDrawer } from './components/WhatIfDrawer';
 import { AnswerContract, LanguageCode, PersonaId, WhatIfParams } from './contracts/answerContract';
 import { GailLiveClient, postTurnFallback, postWhatIf, WsState } from './services/websocketClient';
 
-const STORY_STEPS = [
+const STORY_STEPS: DemoStep[] = [
   { id: 'q1_gap', num: 1, label: '1. Winter Gap', stage: 'Data', prompt: 'What is the impact of the Qatar force majeure on our winter gas supply?' },
   { id: 'q2_position', num: 2, label: '2. Our Position', stage: 'Data', prompt: 'Check our own position: inventory, customer commitments.' },
   { id: 'q3_market', num: 3, label: '3. Live Market', stage: 'Data', prompt: 'What is gas costing today, and what does that mean for our contracts and budget?' },
@@ -31,42 +27,46 @@ const STORY_STEPS = [
   { id: 'q8_pipeline', num: 8, label: '8. HVJ Pipeline', stage: 'Ops', prompt: 'Can the HVJ pipeline carry the extra Dahej volume?' },
 ];
 
-const storageKeyFor = (persona: PersonaId) => `gail_conv_v1_${persona}`;
-
-function loadSavedMessages(persona: PersonaId): ChatMessage[] {
-  try {
-    const raw = localStorage.getItem(storageKeyFor(persona));
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
+const storageKeyFor = (persona: PersonaId) => `gail_ge_chats_v1_${persona}`;
 
 function nowTime(): string {
   return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
+function createEmptyChat(): ChatSession {
+  return {
+    id: `chat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    title: 'New chat',
+    updatedAt: nowTime(),
+    messages: [],
+  };
+}
+
+function loadChats(persona: PersonaId): ChatSession[] {
+  try {
+    const raw = localStorage.getItem(storageKeyFor(persona));
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch {
+    // ignore corrupt storage
+  }
+  return [createEmptyChat()];
+}
+
 export default function App() {
   const [darkMode, setDarkMode] = useState(false);
-  const [stageMode, setStageMode] = useState(() => new URLSearchParams(window.location.search).get('stage') === '1');
+  const [sidebarOpen, setSidebarOpen] = useState(true);
   const [persona, setPersona] = useState<PersonaId>('director_marketing');
   const [language, setLanguage] = useState<LanguageCode>('en');
 
-  const [messages, setMessages] = useState<ChatMessage[]>(() => loadSavedMessages('director_marketing'));
-  const [activeMsgId, setActiveMsgId] = useState<string | null>(() => {
-    const saved = loadSavedMessages('director_marketing');
-    for (let i = saved.length - 1; i >= 0; i--) {
-      if (saved[i].contract) return saved[i].id;
-    }
-    return null;
-  });
+  const [chats, setChats] = useState<ChatSession[]>(() => loadChats('director_marketing'));
+  const [activeChatId, setActiveChatId] = useState<string>(() => loadChats('director_marketing')[0].id);
 
   const [loading, setLoading] = useState(false);
   const [whatIfOpen, setWhatIfOpen] = useState(false);
-  const [memoOpen, setMemoOpen] = useState(false);
-  const [chatOpen, setChatOpen] = useState(true);
+  const [memoContract, setMemoContract] = useState<AnswerContract | null>(null);
 
   const [wsState, setWsState] = useState<WsState>('idle');
   const [voiceDegraded, setVoiceDegraded] = useState(true);
@@ -77,90 +77,100 @@ export default function App() {
   const [toolTicker, setToolTicker] = useState('');
 
   const clientRef = useRef<GailLiveClient | null>(null);
-  const mainScrollRef = useRef<HTMLDivElement>(null);
+  const activeChatIdRef = useRef(activeChatId);
+  const feedEndRef = useRef<HTMLDivElement>(null);
   const userBufRef = useRef('');
   const agentBufRef = useRef('');
   const turnContractEmittedRef = useRef(false);
 
-  const activeMessage = messages.find((m) => m.id === activeMsgId && m.contract) ?? null;
-  const current = activeMessage?.contract ?? null;
-  const activeStepIdx = current ? STORY_STEPS.findIndex((s) => s.id === current.screen_id) : -1;
+  activeChatIdRef.current = activeChatId;
+
+  const activeChat = chats.find((c) => c.id === activeChatId) ?? chats[0];
+  const messages = activeChat?.messages ?? [];
   const visitedScreens = new Set(messages.filter((m) => m.screenId).map((m) => m.screenId!));
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
   }, [darkMode]);
 
-  // Persist conversation to localStorage whenever messages change (strip bulky memo_html to stay within quota)
+  // Persist all chats per persona in localStorage (strip bulky memo_html to stay inside quota)
   useEffect(() => {
     try {
-      const compact = messages.slice(-60).map((m) =>
-        m.contract?.extra?.memo_html
-          ? {
-              ...m,
-              contract: {
-                ...m.contract,
-                extra: { ...m.contract.extra, memo_html: '' },
-              },
-            }
-          : m,
-      );
+      const compact = chats.slice(0, 20).map((ch) => ({
+        ...ch,
+        messages: ch.messages.slice(-40).map((m) =>
+          m.contract?.extra?.memo_html
+            ? {
+                ...m,
+                contract: {
+                  ...m.contract,
+                  extra: { ...m.contract.extra, memo_html: '' },
+                },
+              }
+            : m,
+        ),
+      }));
       localStorage.setItem(storageKeyFor(persona), JSON.stringify(compact));
     } catch {
       // ignore quota errors
     }
-  }, [messages, persona]);
+  }, [chats, persona]);
 
-  // Load persona-isolated saved history when persona switches
+  // Reload persona-isolated chats when persona changes
   useEffect(() => {
-    const saved = loadSavedMessages(persona);
-    setMessages(saved);
-    let lastWithContract: string | null = null;
-    for (let i = saved.length - 1; i >= 0; i--) {
-      if (saved[i].contract) {
-        lastWithContract = saved[i].id;
-        break;
-      }
-    }
-    setActiveMsgId(lastWithContract);
+    const loaded = loadChats(persona);
+    setChats(loaded);
+    setActiveChatId(loaded[0].id);
   }, [persona]);
 
   useEffect(() => {
-    mainScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
-  }, [activeMsgId]);
+    feedEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages.length, liveUserText, liveAgentText]);
+
+  function mutateActiveChat(updater: (prev: ChatMessage[]) => ChatMessage[], titleHint?: string) {
+    const targetId = activeChatIdRef.current;
+    setChats((all) =>
+      all.map((chat) => {
+        if (chat.id !== targetId) return chat;
+        const nextMsgs = updater(chat.messages);
+        const nextTitle =
+          chat.title === 'New chat' && titleHint
+            ? titleHint.slice(0, 44) + (titleHint.length > 44 ? '…' : '')
+            : chat.title;
+        return { ...chat, title: nextTitle, updatedAt: nowTime(), messages: nextMsgs };
+      }),
+    );
+  }
 
   function appendUserMessage(text: string) {
     const clean = text.trim();
     if (!clean) return;
-    setMessages((prev) => {
-      // Avoid duplicate consecutive identical user messages within the same turn
+    mutateActiveChat((prev) => {
       const last = prev[prev.length - 1];
       if (last && last.role === 'user' && last.text === clean) return prev;
       return [...prev, { id: `u-${Date.now()}-${prev.length}`, role: 'user', text: clean, timestamp: nowTime() }];
-    });
+    }, clean);
   }
 
   function appendAssistantContract(c: AnswerContract, spokenOverride?: string) {
-    const id = `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const entry: ChatMessage = {
-      id,
+      id: `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       role: 'assistant',
       text: spokenOverride || c.spoken_summary || c.title,
       timestamp: nowTime(),
       screenId: c.screen_id,
       contract: c,
     };
-    setMessages((prev) => [...prev, entry]);
-    setActiveMsgId(id);
+    mutateActiveChat((prev) => [...prev, entry], c.title);
     if (c.extra?.is_management_report) {
-      setMemoOpen(true);
+      setMemoContract(c);
     }
   }
 
   function appendAssistantText(text: string) {
     const clean = text.trim();
     if (!clean) return;
-    setMessages((prev) => [
+    mutateActiveChat((prev) => [
       ...prev,
       { id: `a-${Date.now()}-${prev.length}`, role: 'assistant', text: clean, timestamp: nowTime() },
     ]);
@@ -184,10 +194,8 @@ export default function App() {
 
   function handleUiAction(action: string, value: string) {
     if (action === 'theme') setDarkMode(value === 'dark');
-    else if (action === 'stage_mode') setStageMode(value === 'on');
     else if (action === 'what_if') setWhatIfOpen(value === 'open');
     else if (action === 'language' && (value === 'en' || value === 'hi' || value === 'hi-en')) setLanguage(value);
-    else if (action === 'export' && value === 'memo_preview') setMemoOpen(true);
     else if (action === 'open_screen') {
       const step = STORY_STEPS.find((s) => s.id === value);
       if (step) void runQuery(step.prompt);
@@ -273,11 +281,7 @@ export default function App() {
     appendUserMessage('Build a report of this analysis so I can send it to management');
     setToolTicker('Compiling 8-section Management Report + Session Q&A…');
     try {
-      const qaLog = messages.map((m) => ({
-        role: m.role,
-        text: m.text,
-        timestamp: m.timestamp,
-      }));
+      const qaLog = messages.map((m) => ({ role: m.role, text: m.text, timestamp: m.timestamp }));
       const res = await fetch('/api/report/build', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -320,256 +324,242 @@ export default function App() {
     }
   }
 
+  function handleNewChat() {
+    const fresh = createEmptyChat();
+    setChats((prev) => [fresh, ...prev]);
+    setActiveChatId(fresh.id);
+  }
+
+  function handleDeleteChat(id: string) {
+    setChats((prev) => {
+      const next = prev.filter((c) => c.id !== id);
+      if (next.length === 0) {
+        const fresh = createEmptyChat();
+        setActiveChatId(fresh.id);
+        return [fresh];
+      }
+      if (id === activeChatId) setActiveChatId(next[0].id);
+      return next;
+    });
+  }
+
   function handleSignedPr(updatedPr: Record<string, any>) {
-    if (!current) return;
+    if (!memoContract) return;
     const patched: AnswerContract = {
-      ...current,
-      extra: { ...current.extra, pr: updatedPr },
-      kpis: current.kpis.map((k) =>
+      ...memoContract,
+      extra: { ...memoContract.extra, pr: updatedPr },
+      kpis: memoContract.kpis.map((k) =>
         k.label === 'Status' ? { ...k, value: 'APPROVED (DEMO)', tone: 'good' } : k,
       ),
     };
+    setMemoContract(patched);
     appendAssistantContract(patched, `Signed SAP ${updatedPr.pr_number} (${updatedPr.status}).`);
   }
 
-  function clearSession() {
-    setMessages([]);
-    setActiveMsgId(null);
-    localStorage.removeItem(storageKeyFor(persona));
-  }
-
   return (
-    <div className="h-screen overflow-hidden flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
-      {/* Top Bar */}
-      <header className="shrink-0 bg-white dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 px-6 py-3 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3.5">
-          <img src="/gail-logo.svg" alt="GAIL" className="h-7" />
-          <div className="h-5 w-px bg-slate-200 dark:bg-slate-800" />
-          <div>
-            <h1 className="text-sm font-semibold tracking-tight text-slate-900 dark:text-white leading-tight">
-              GAIL Gas Supply Decision Intelligence
-            </h1>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Winter LNG Procurement · Internal Systems + Live Market
-            </p>
-          </div>
-        </div>
+    <div className="h-screen overflow-hidden flex bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+      {/* Left Gemini Enterprise Sidebar (Chats + 8-Step Demo Flow) */}
+      <Sidebar
+        open={sidebarOpen}
+        chats={chats}
+        activeChatId={activeChatId}
+        steps={STORY_STEPS}
+        visitedScreens={visitedScreens}
+        onClose={() => setSidebarOpen(false)}
+        onNewChat={handleNewChat}
+        onSelectChat={setActiveChatId}
+        onDeleteChat={handleDeleteChat}
+        onRunStep={(p) => void runQuery(p)}
+        onBuildReport={() => void buildManagementReport()}
+        onShowArchitecture={() => void runQuery('Show me the system architecture')}
+      />
 
-        <div className="flex flex-wrap items-center gap-2">
-          <label className="inline-flex items-center gap-1.5 text-xs bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-2.5 py-1.5 rounded-md text-slate-700 dark:text-slate-200">
-            <Shield className="w-3.5 h-3.5 text-slate-500" />
-            <select
-              value={persona}
-              onChange={(e) => setPersona(e.target.value as PersonaId)}
-              className="bg-transparent text-xs font-medium focus:outline-none"
-            >
-              <option value="director_marketing" className="text-slate-900">Director (Marketing)</option>
-              <option value="lng_portfolio_head" className="text-slate-900">Head, LNG Portfolio</option>
-              <option value="control_room_engineer" className="text-slate-900">Control Room Engineer (RBAC)</option>
-            </select>
-          </label>
-
-          <button
-            onClick={() => setWhatIfOpen(true)}
-            className="inline-flex items-center gap-1.5 text-xs border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 px-2.5 py-1.5 rounded-md font-medium text-slate-700 dark:text-slate-200 transition"
-          >
-            <SlidersHorizontal className="w-3.5 h-3.5" />
-            Sensitivity
-          </button>
-
-          <button
-            onClick={() => void buildManagementReport()}
-            className="inline-flex items-center gap-1.5 text-xs bg-gail-navy text-white hover:opacity-90 px-3 py-1.5 rounded-md font-medium transition"
-          >
-            <FileText className="w-3.5 h-3.5" />
-            Build Report
-          </button>
-
-          <button
-            onClick={() => setChatOpen((v) => !v)}
-            className={`inline-flex items-center gap-1.5 text-xs border px-2.5 py-1.5 rounded-md font-medium transition ${
-              chatOpen
-                ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-slate-900 dark:border-white'
-                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200'
-            }`}
-          >
-            <MessageSquare className="w-3.5 h-3.5" />
-            Conversation ({messages.length})
-          </button>
-
-          <button
-            onClick={() => void runQuery('Show me the system architecture')}
-            className="inline-flex items-center gap-1.5 text-xs border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 px-2.5 py-1.5 rounded-md font-medium text-slate-700 dark:text-slate-200 transition"
-          >
-            <HelpCircle className="w-3.5 h-3.5" />
-            Architecture
-          </button>
-
-          <button
-            onClick={() => setStageMode((s) => !s)}
-            className={`inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-md font-medium border transition ${
-              stageMode
-                ? 'bg-gail-navy text-white border-gail-navy'
-                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
-            }`}
-          >
-            <Presentation className="w-3.5 h-3.5" />
-            Stage
-          </button>
-
-          <button
-            onClick={() => setDarkMode((d) => !d)}
-            className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition"
-            title="Toggle Dark / Light Theme"
-          >
-            {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-          </button>
-        </div>
-      </header>
-
-      {/* Guided 8-Step Demo Flow Rail with Progress & Prev/Next */}
-      <nav className="shrink-0 bg-slate-50/90 dark:bg-slate-900/70 border-b border-slate-200 dark:border-slate-800 px-6 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-1 overflow-x-auto">
-          {STORY_STEPS.map((s) => {
-            const active = current?.screen_id === s.id;
-            const visited = visitedScreens.has(s.id);
-            return (
+      {/* Right Main Gemini Enterprise Workspace */}
+      <div className="flex-1 min-w-0 flex flex-col h-full">
+        {/* Clean Gemini Enterprise Header with GAIL Logo */}
+        <header className="shrink-0 h-14 px-4 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            {!sidebarOpen && (
               <button
-                key={s.id}
-                onClick={() => void runQuery(s.prompt)}
-                title={s.prompt}
-                className={`inline-flex items-center gap-1.5 text-xs font-medium px-3 py-2.5 border-b-2 whitespace-nowrap transition ${
-                  active
-                    ? 'border-gail-navy dark:border-white text-gail-navy dark:text-white font-semibold'
-                    : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                }`}
+                onClick={() => setSidebarOpen(true)}
+                title="Open sidebar"
+                className="p-2 rounded-full text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
               >
-                {visited && <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0" />}
-                {s.label}
+                <PanelLeftOpen className="w-4 h-4" />
               </button>
-            );
-          })}
-        </div>
-
-        <div className="hidden lg:flex items-center gap-1.5 py-1.5 shrink-0">
-          <button
-            disabled={activeStepIdx <= 0}
-            onClick={() => activeStepIdx > 0 && void runQuery(STORY_STEPS[activeStepIdx - 1].prompt)}
-            className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800"
-          >
-            <ChevronLeft className="w-3.5 h-3.5" /> Prev
-          </button>
-          <button
-            onClick={() => {
-              const nextIdx = activeStepIdx < 0 ? 0 : activeStepIdx + 1;
-              if (nextIdx < STORY_STEPS.length) void runQuery(STORY_STEPS[nextIdx].prompt);
-              else void buildManagementReport();
-            }}
-            className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded bg-gail-navy text-white hover:opacity-90"
-          >
-            {activeStepIdx === STORY_STEPS.length - 1 ? 'Build Report' : 'Next Step'}
-            <ChevronRight className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      </nav>
-
-      {/* Split Main Area: Scrollable Canvas + Persistent Live Conversation Panel */}
-      <div className="flex-1 min-h-0 flex overflow-hidden">
-        <main ref={mainScrollRef} className="flex-1 overflow-y-auto">
-          <div className="max-w-6xl w-full mx-auto px-6 py-6 pb-16">
-            {loading && !current && (
-              <div className="text-center py-16 text-sm text-slate-500">Joining GAIL data and live market…</div>
             )}
+            <img src="/gail-logo.svg" alt="GAIL" className="h-7 shrink-0" />
+            <div className="h-4 w-px bg-slate-200 dark:bg-slate-800 hidden sm:block" />
+            <span className="text-sm font-medium text-slate-800 dark:text-slate-100 truncate">
+              GAIL Gas Supply Decision Agent
+            </span>
+          </div>
 
-            {!current ? (
-              <div className="max-w-4xl mx-auto mt-4 space-y-6">
-                <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-8 text-center space-y-4">
-                  <p className="text-[11px] font-semibold uppercase tracking-widest text-slate-400 dark:text-slate-500">
-                    Qatar LNG Force Majeure · Guided 8-Step Decision Flow
-                  </p>
+          <div className="flex items-center gap-2 shrink-0">
+            <label className="inline-flex items-center gap-1.5 text-xs bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-2.5 py-1.5 rounded-full text-slate-700 dark:text-slate-200">
+              <Shield className="w-3.5 h-3.5 text-slate-500" />
+              <select
+                value={persona}
+                onChange={(e) => setPersona(e.target.value as PersonaId)}
+                className="bg-transparent text-xs font-medium focus:outline-none"
+              >
+                <option value="director_marketing" className="text-slate-900">Director (Marketing)</option>
+                <option value="lng_portfolio_head" className="text-slate-900">Head, LNG Portfolio</option>
+                <option value="control_room_engineer" className="text-slate-900">Control Room Engineer (RBAC)</option>
+              </select>
+            </label>
+
+            <button
+              onClick={() => setWhatIfOpen(true)}
+              className="hidden md:inline-flex items-center gap-1.5 text-xs border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 px-3 py-1.5 rounded-full font-medium transition"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              Sensitivity
+            </button>
+
+            <button
+              onClick={() => void buildManagementReport()}
+              className="hidden md:inline-flex items-center gap-1.5 text-xs bg-gail-navy text-white hover:opacity-90 px-3 py-1.5 rounded-full font-medium transition"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              Build Report
+            </button>
+
+            <button
+              onClick={() => void runQuery('Show me the system architecture')}
+              className="hidden lg:inline-flex items-center gap-1.5 text-xs border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 px-3 py-1.5 rounded-full font-medium transition"
+            >
+              <Layers className="w-3.5 h-3.5" />
+              Architecture
+            </button>
+
+            <button
+              onClick={() => setDarkMode((d) => !d)}
+              className="p-2 rounded-full text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+              title="Toggle theme"
+            >
+              {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
+          </div>
+        </header>
+
+        {/* Centered Scrollable Gemini Enterprise Conversation Feed */}
+        <main className="flex-1 overflow-y-auto px-4 py-6">
+          <div className="max-w-4xl mx-auto space-y-6 pb-6">
+            {messages.length === 0 && !liveUserText && !liveAgentText ? (
+              <div className="pt-8 space-y-8">
+                <div className="text-center space-y-3">
+                  <img src="/gail-logo.svg" alt="GAIL" className="h-12 mx-auto" />
                   <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900 dark:text-white">
-                    Lock in replacement LNG prices now, or buy later?
+                    GAIL Gas Supply Decision Agent
                   </h2>
-                  <p className="text-sm text-slate-600 dark:text-slate-400 max-w-2xl mx-auto leading-relaxed">
-                    Walk through all 8 decision steps by voice (Indian English, Hindi, or Hinglish) or click, with every
-                    turn captured and saved in the Conversation panel on the right.
+                  <p className="text-sm text-slate-500 dark:text-slate-400 max-w-xl mx-auto">
+                    Joining GAIL’s internal systems with live global markets — ask by voice or pick a step below to
+                    decide whether to lock in winter LNG prices now or buy later.
                   </p>
-                  <div className="flex flex-wrap justify-center gap-3 pt-1">
-                    <button
-                      onClick={() => void runQuery(STORY_STEPS[0].prompt)}
-                      className="px-5 py-2.5 rounded-md bg-gail-navy text-white text-xs font-medium hover:opacity-90 transition"
-                    >
-                      Start Guided Demo Flow (Step 1 of 8)
-                    </button>
-                    <button
-                      onClick={() => void runQuery(STORY_STEPS[5].prompt)}
-                      className="px-5 py-2.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 transition"
-                    >
-                      Jump to 6. Monte Carlo (Lock In Now vs. Buy Later)
-                    </button>
-                  </div>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {/* 8 Suggested Prompt Cards (Gemini Enterprise Welcome Grid) */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {STORY_STEPS.map((s) => (
                     <button
                       key={s.id}
                       onClick={() => void runQuery(s.prompt)}
-                      className="text-left rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-gail-navy dark:hover:border-slate-500 p-4 transition"
+                      className="text-left rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/60 hover:bg-slate-100/80 dark:hover:bg-slate-800/80 p-4 transition"
                     >
                       <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                         <span>{s.label}</span>
                         <span>{s.stage}</span>
                       </div>
                       <p className="text-xs text-slate-700 dark:text-slate-300 mt-1.5 leading-relaxed">
-                        “{s.prompt}”
+                        {s.prompt}
                       </p>
                     </button>
                   ))}
                 </div>
               </div>
             ) : (
-              <CanvasPanel
-                contract={current}
-                darkMode={darkMode}
-                stageMode={stageMode}
-                onFollowUp={(p) => void runQuery(p)}
-                onOpenWhatIf={() => setWhatIfOpen(true)}
-                onOpenMemo={() => setMemoOpen(true)}
-              />
+              <>
+                {messages.map((m) =>
+                  m.role === 'user' ? (
+                    <div key={m.id} className="flex justify-end">
+                      <div className="max-w-[82%] rounded-2xl bg-slate-100 dark:bg-slate-800 px-4 py-2.5 text-sm text-slate-900 dark:text-white">
+                        {m.text}
+                      </div>
+                    </div>
+                  ) : (
+                    <div key={m.id} className="flex items-start gap-3">
+                      <div className="w-8 h-8 rounded-full border border-slate-200 dark:border-slate-700 bg-white flex items-center justify-center shrink-0 mt-0.5 p-1">
+                        <img src="/gail-logo.svg" alt="GAIL" className="w-full h-full object-contain" />
+                      </div>
+                      <div className="flex-1 min-w-0 space-y-4">
+                        {!m.contract ? (
+                          <p className="text-sm text-slate-800 dark:text-slate-200 leading-relaxed pt-1 whitespace-pre-wrap">
+                            {m.text}
+                          </p>
+                        ) : (
+                          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-900/40 p-5">
+                            <CanvasPanel
+                              contract={m.contract}
+                              darkMode={darkMode}
+                              stageMode={false}
+                              onFollowUp={(p) => void runQuery(p)}
+                              onOpenWhatIf={() => setWhatIfOpen(true)}
+                              onOpenMemo={() => setMemoContract(m.contract!)}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ),
+                )}
+
+                {/* Live streaming bubbles while voice is mid-turn */}
+                {liveUserText && (
+                  <div className="flex justify-end opacity-80">
+                    <div className="max-w-[82%] rounded-2xl bg-slate-100 dark:bg-slate-800 px-4 py-2.5 text-sm italic text-slate-700 dark:text-slate-200">
+                      {liveUserText}…
+                    </div>
+                  </div>
+                )}
+                {liveAgentText && (
+                  <div className="flex items-start gap-3 opacity-85">
+                    <div className="w-8 h-8 rounded-full border border-slate-200 dark:border-slate-700 bg-white flex items-center justify-center shrink-0 p-1">
+                      <img src="/gail-logo.svg" alt="GAIL" className="w-full h-full object-contain" />
+                    </div>
+                    <p className="text-sm text-slate-700 dark:text-slate-200 leading-relaxed pt-1">
+                      {liveAgentText}
+                    </p>
+                  </div>
+                )}
+                {loading && !liveAgentText && (
+                  <div className="flex items-center gap-3 text-xs text-slate-400">
+                    <div className="w-8 h-8 rounded-full border border-slate-200 dark:border-slate-700 bg-white flex items-center justify-center shrink-0 p-1">
+                      <img src="/gail-logo.svg" alt="GAIL" className="w-full h-full object-contain" />
+                    </div>
+                    <span>Analysing GAIL data &amp; live market…</span>
+                  </div>
+                )}
+              </>
             )}
+            <div ref={feedEndRef} />
           </div>
         </main>
 
-        {/* Live Persistent Conversation Panel (Current View + Saved History) */}
-        <ConversationPanel
-          open={chatOpen}
-          messages={messages}
-          liveUserText={liveUserText}
-          liveAgentText={liveAgentText}
-          activeMessageId={activeMsgId}
-          onSelectContract={(msg) => setActiveMsgId(msg.id)}
-          onClearSession={clearSession}
-          onClose={() => setChatOpen(false)}
-          onBuildReport={() => void buildManagementReport()}
+        {/* Bottom Gemini Enterprise Prompt Bar with Integrated Voice */}
+        <ChatComposer
+          wsState={wsState}
+          voiceDegraded={voiceDegraded}
+          micOn={micOn}
+          speaking={speaking}
+          language={language}
+          toolTicker={toolTicker}
+          onToggleMic={() => void toggleMic()}
+          onInterrupt={() => clientRef.current?.interrupt()}
+          onSendText={(t) => void runQuery(t)}
+          onChangeLanguage={setLanguage}
         />
       </div>
-
-      {/* Bottom Voice Bar */}
-      <VoiceOrb
-        wsState={wsState}
-        voiceDegraded={voiceDegraded}
-        micOn={micOn}
-        speaking={speaking}
-        language={language}
-        userTranscript={liveUserText}
-        agentTranscript={liveAgentText}
-        toolTicker={toolTicker}
-        onToggleMic={() => void toggleMic()}
-        onInterrupt={() => clientRef.current?.interrupt()}
-        onSendText={(t) => void runQuery(t)}
-        onChangeLanguage={setLanguage}
-      />
 
       {/* Interactive Sensitivity Drawer */}
       <WhatIfDrawer
@@ -581,15 +571,15 @@ export default function App() {
 
       {/* Inline Approval Memo / Management Report Modal */}
       <ApprovalMemoModal
-        open={memoOpen}
-        pr={(current?.extra?.pr as Record<string, any>) || null}
-        memoHtml={String(current?.extra?.memo_html || '')}
-        memoUrl={String(current?.extra?.memo_url || '')}
-        memoPublished={Boolean(current?.extra?.memo_published)}
-        isManagementReport={Boolean(current?.extra?.is_management_report)}
-        filename={String(current?.extra?.report_filename || 'GAIL_Approval_Memo.html')}
-        emailSummary={String(current?.extra?.email_summary || '')}
-        onClose={() => setMemoOpen(false)}
+        open={Boolean(memoContract)}
+        pr={(memoContract?.extra?.pr as Record<string, any>) || null}
+        memoHtml={String(memoContract?.extra?.memo_html || '')}
+        memoUrl={String(memoContract?.extra?.memo_url || '')}
+        memoPublished={Boolean(memoContract?.extra?.memo_published)}
+        isManagementReport={Boolean(memoContract?.extra?.is_management_report)}
+        filename={String(memoContract?.extra?.report_filename || 'GAIL_Approval_Memo.html')}
+        emailSummary={String(memoContract?.extra?.email_summary || '')}
+        onClose={() => setMemoContract(null)}
         onSigned={handleSignedPr}
       />
     </div>

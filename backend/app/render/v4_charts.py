@@ -102,7 +102,7 @@ def market_chart(live: Dict[str, Any], econ: Dict[str, Any], mask_contracts: boo
     return spec
 
 
-def history_chart(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+def history_chart(rows: List[Dict[str, Any]], period_label: str = "5 years") -> Dict[str, Any]:
     vals = []
     for r in rows:
         vals += [
@@ -111,13 +111,14 @@ def history_chart(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
             {"d": r["date"], "s": "Brent (oil parity)", "v": r["brent_usd_mmbtu"]},
         ]
     peak = max(rows, key=lambda r: r["ttf_usd_mmbtu"])
+    peak_label = f"Peak: ${peak['ttf_usd_mmbtu']:.0f}" if period_label != "5 years" else f"2022 crisis: ${peak['ttf_usd_mmbtu']:.0f}"
     ann = [
-        {"d": peak["date"], "v": peak["ttf_usd_mmbtu"], "t": f"2022 crisis: ${peak['ttf_usd_mmbtu']:.0f}"},
+        {"d": peak["date"], "v": peak["ttf_usd_mmbtu"], "t": peak_label},
         {"d": rows[-1]["date"], "v": rows[-1]["ttf_usd_mmbtu"], "t": f"Today ${rows[-1]['ttf_usd_mmbtu']:.1f}"},
     ]
     x = {"field": "d", "type": "temporal", "title": None, "axis": {"format": "%b %y", "grid": False}}
     dom = ["TTF (Europe)", "Henry Hub (US)", "Brent (oil parity)"]
-    spec = _base("5 years of gas prices: Europe vs US (USD/MMBtu, weekly)", "🌐 Yahoo Finance front-month futures", 270)
+    spec = _base(f"Gas prices over the past {period_label}: Europe vs US (USD/MMBtu, weekly)", "Yahoo Finance front-month futures", 270)
     spec["layer"] = [
         {
             "data": {"values": vals},

@@ -273,41 +273,77 @@ def build_q3_market(c: Dict[str, Any], persona: PersonaId) -> AnswerContract:
     )
 
 
-def build_q4_history(c: Dict[str, Any], persona: PersonaId) -> AnswerContract:
-    rows = c["hist"]["rows"]
+def _parse_history_months(q: str, explicit_months: Optional[int] = None) -> int:
+    if explicit_months and explicit_months > 0:
+        return min(60, max(3, int(explicit_months)))
+    if any(k in q for k in ("6 month", "six month", "half year", "che mahine", "chhe mahine")):
+        return 6
+    if any(k in q for k in ("3 month", "three month", "quarter", "teen mahine")):
+        return 3
+    if any(k in q for k in ("1 year", "one year", "past year", "last year", "12 month", "ek saal", "1 saal")):
+        return 12
+    if any(k in q for k in ("2 year", "two year", "24 month", "do saal")):
+        return 24
+    if any(k in q for k in ("3 year", "three year", "36 month", "teen saal")):
+        return 36
+    return 60
+
+
+def build_q4_history(
+    c: Dict[str, Any], persona: PersonaId, *, window_months: int = 60
+) -> AnswerContract:
+    all_rows = c["hist"]["rows"]
+    if window_months >= 60:
+        rows = all_rows
+        label = "5 years"
+        title_prefix = "5-Year"
+    else:
+        n_weeks = max(8, int(round(window_months * 52 / 12)))
+        rows = all_rows[-n_weeks:]
+        if window_months == 12:
+            label, title_prefix = "1 year", "1-Year"
+        elif window_months % 12 == 0:
+            yrs = window_months // 12
+            label, title_prefix = f"{yrs} years", f"{yrs}-Year"
+        else:
+            label, title_prefix = f"{window_months} months", f"{window_months}-Month"
+
     peak = max(rows, key=lambda r: r["ttf_usd_mmbtu"])
+    low = min(rows, key=lambda r: r["ttf_usd_mmbtu"])
     spreads = [r["ttf_usd_mmbtu"] - r["henry_hub"] for r in rows]
     stats = wd.ttf_stats(rows)
     vol_pct = round(stats["annual_vol"] * 100, 0)
     spoken = (
-        f"Over the last 5 years, European TTF peaked at ${peak['ttf_usd_mmbtu']:.0f} during the 2022 crisis "
-        f"and sits at ${rows[-1]['ttf_usd_mmbtu']:.1f} today, with an annualised volatility of {vol_pct:.0f} percent. "
-        f"That extreme swing is what makes waiting without a risk limit dangerous."
+        f"Over the past {label}, European TTF peaked at ${peak['ttf_usd_mmbtu']:.1f} (week of {peak['date']}), "
+        f"touched a low of ${low['ttf_usd_mmbtu']:.1f}, and sits at ${rows[-1]['ttf_usd_mmbtu']:.1f} per MMBtu today, "
+        f"with an annualised volatility of {vol_pct:.0f} percent."
     )
     body = (
-        f"**Period:** {rows[0]['date']} to {rows[-1]['date']} ({len(rows)} weekly closes).\n\n"
-        f"- **2022 crisis peak:** ${peak['ttf_usd_mmbtu']:.1f}/MMBtu (€{peak['ttf_eur_mwh']:.0f}/MWh) in week of {peak['date']}.\n"
-        f"- **Europe–US spread today:** **${spreads[-1]:.2f}/MMBtu** (5-year average ${sum(spreads)/len(spreads):.2f}).\n"
-        f"- **Measured TTF volatility:** **{vol_pct:.0f}%/year** — directly calibrates our Monte Carlo simulation."
+        f"**Period:** {rows[0]['date']} to {rows[-1]['date']} ({len(rows)} weekly closes · past {label}).\n\n"
+        f"- **Period peak:** **${peak['ttf_usd_mmbtu']:.1f}/MMBtu** (€{peak['ttf_eur_mwh']:.0f}/MWh) in week of {peak['date']}.\n"
+        f"- **Period low:** **${low['ttf_usd_mmbtu']:.1f}/MMBtu** in week of {low['date']}.\n"
+        f"- **Europe–US spread today:** **${spreads[-1]:.2f}/MMBtu** (period average ${sum(spreads)/len(spreads):.2f}).\n"
+        f"- **Annualised TTF volatility ({label}):** **{vol_pct:.0f}%/year**."
     )
     return AnswerContract(
         screen_id="q4_history",
-        title="5-Year Gas Price History & Volatility",
+        title=f"{title_prefix} Gas Price History & Volatility",
         subtitle=f"{rows[0]['date']} to {rows[-1]['date']} ({len(rows)} weeks)",
         spoken_summary=spoken,
         markdown_body=body,
         kpis=[
-            KpiTile(label="2022 Crisis Peak", value=f"${peak['ttf_usd_mmbtu']:.0f}", delta=peak["date"], tone="danger", source_tag="market"),
-            KpiTile(label="TTF Today", value=f"${rows[-1]['ttf_usd_mmbtu']:.2f}", delta="USD/MMBtu", tone="warn", source_tag="market"),
-            KpiTile(label="TTF–HH Spread", value=f"${spreads[-1]:.2f}", delta=f"5Y avg ${sum(spreads)/len(spreads):.2f}", source_tag="market"),
-            KpiTile(label="Annual Volatility", value=f"{vol_pct:.0f}%", delta="Feeds Monte Carlo", tone="danger", source_tag="market"),
+            KpiTile(label=f"{title_prefix} TTF Peak", value=f"${peak['ttf_usd_mmbtu']:.1f}", delta=peak["date"], tone="danger", source_tag="market"),
+            KpiTile(label="TTF Today", value=f"${rows[-1]['ttf_usd_mmbtu']:.2f}", delta=f"Low ${low['ttf_usd_mmbtu']:.1f}", tone="warn", source_tag="market"),
+            KpiTile(label="TTF–HH Spread", value=f"${spreads[-1]:.2f}", delta=f"Avg ${sum(spreads)/len(spreads):.2f}", source_tag="market"),
+            KpiTile(label="Annual Volatility", value=f"{vol_pct:.0f}%", delta=f"Past {label}", tone="danger", source_tag="market"),
         ],
-        charts=[ch.history_chart(rows)],
+        charts=[ch.history_chart(rows, period_label=label)],
         sources=[_market_src(c["hist"])],
         data_note="Weekly front-month settlements converted with historical EUR/USD.",
         follow_ups=[
+            "Show me the price for the past 1 year" if window_months != 12 else "Show me the full 5-year price history",
             "What do the experts expect for next year?",
-            "Run the Monte Carlo simulation and recommend a strategy",
+            "Run the Monte Carlo simulation to decide lock-in now vs buy later",
         ],
     )
 
@@ -658,17 +694,46 @@ def _execute_turn_sync(
     session_id: str = "default",
     persona: PersonaId = "director_marketing",
     language: str = "en",
+    topic: Optional[str] = None,
+    history_window_months: Optional[int] = None,
 ) -> AnswerContract:
     """Synchronous deterministic router (run off the asyncio event loop via asyncio.to_thread)."""
     q = (query or "").strip().lower()
     c = build_context()
 
+    # 1. Explicit structured topic from Gemini Live tool call takes top priority
+    if topic:
+        t = topic.strip().lower()
+        if t == "q1_gap":
+            return build_q1_gap(c, persona)
+        if t == "q2_position":
+            return build_q2_position(c, persona)
+        if t == "q3_market":
+            return build_q3_market(c, persona)
+        if t == "q4_history":
+            return build_q4_history(c, persona, window_months=_parse_history_months(q, history_window_months))
+        if t == "q5_outlook":
+            return build_q5_outlook(c, persona)
+        if t == "q6_montecarlo":
+            return build_q6_montecarlo(c, persona)
+        if t == "q7_approval":
+            return build_q7_approval(c, persona)
+        if t == "q8_pipeline":
+            return build_q8_pipeline(persona)
+        if t == "management_report":
+            return build_management_report(c, persona)
+        if t in ("architecture", "why_gemini"):
+            return build_why_gemini(c)
+
+    # 2. Specific intents first (prevent generic words like "trend" or "price" from hijacking)
     if any(k in q for k in ("architecture", "why gemini", "why google", "why not bloomberg", "why not chatgpt", "why do we need")):
         return build_why_gemini(c)
     if any(k in q for k in ("call option", "insurance", "price cap", "why not hedge", "buy options")):
         return build_hedging_qa(c)
     if any(k in q for k in ("management report", "build a report", "build report", "send to management", "send it to management", "send it to the management", "executive report", "compile report", "generate report", "brief management", "full report")):
         return build_management_report(c, persona)
+    if any(k in q for k in ("supply gap", "winter gap", "shortfall", "force majeure", "qatar", "kitna gap", "kami")):
+        return build_q1_gap(c, persona)
     if any(k in q for k in ("pipeline", "sarimax", "linepack", "line-pack", "chhainsa", "vijaipur", "hvj", "carry")):
         return build_q8_pipeline(persona)
     if any(k in q for k in ("approve", "approval", "stage", "sap order", "purchase req", "memo", "brief the director")):
@@ -677,9 +742,17 @@ def _execute_turn_sync(
         return build_q6_montecarlo(c, persona)
     if any(k in q for k in ("expert", "analyst", "consensus", "forecast", "outlook", "2027")):
         return build_q5_outlook(c, persona)
-    if any(k in q for k in ("5 year", "five year", "history", "moved", "2022", "volatil", "trend")):
-        return build_q4_history(c, persona)
-    if any(k in q for k in ("costing today", "price", "market", "henry hub", "ttf", "brent", "spot", "us contract")):
+    # Time-windowed or historical price queries (supports 3M / 6M / 1Y / 2Y / 3Y / 5Y in English & Hinglish)
+    if history_window_months or any(
+        k in q
+        for k in (
+            "5 year", "five year", "1 year", "one year", "past year", "last year",
+            "2 year", "two year", "3 year", "three year", "6 month", "six month",
+            "12 month", "ek saal", "paanch saal", "pichle", "history", "moved", "2022", "volatil", "trend",
+        )
+    ):
+        return build_q4_history(c, persona, window_months=_parse_history_months(q, history_window_months))
+    if any(k in q for k in ("costing today", "price", "market", "henry hub", "ttf", "brent", "spot", "us contract", "daam", "bhav")):
         return build_q3_market(c, persona)
     if any(k in q for k in ("position", "inventory", "dahej", "tank", "customer", "commitment", "deadline", "open order", "sap", "how long")):
         return build_q2_position(c, persona)
@@ -692,10 +765,18 @@ async def execute_turn_async(
     session_id: str = "default",
     persona: PersonaId = "director_marketing",
     language: str = "en",
+    topic: Optional[str] = None,
+    history_window_months: Optional[int] = None,
 ) -> AnswerContract:
     """Non-blocking turn dispatcher so WebSocket audio frames are never stalled."""
     return await asyncio.to_thread(
-        _execute_turn_sync, query, session_id=session_id, persona=persona, language=language
+        _execute_turn_sync,
+        query,
+        session_id=session_id,
+        persona=persona,
+        language=language,
+        topic=topic,
+        history_window_months=history_window_months,
     )
 
 
