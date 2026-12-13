@@ -73,3 +73,17 @@ def test_approval_stage_and_demo_signoff():
     s = client.post(f"/api/approval/{pr_num}/sign", json={"approver_name": "Director (Marketing)"})
     assert s.status_code == 200
     assert "APPROVED (DEMO)" in s.json()["pr"]["status"]
+
+
+def test_management_report_endpoint_and_voice_prompt():
+    r = client.post("/api/turn", json={"query": "Build a report of this analysis so I can send it to management"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["screen_id"] == "management_report"
+    assert body["extra"]["is_management_report"] is True
+    assert "GAIL Executive Management Report" in body["extra"]["memo_html"]
+    assert "Lock In Now vs. Buy Later" in body["extra"]["email_summary"]
+
+    r2 = client.post("/api/report/build", json={"persona": "director_marketing"})
+    assert r2.status_code == 200
+    assert r2.json()["screen_id"] == "management_report"

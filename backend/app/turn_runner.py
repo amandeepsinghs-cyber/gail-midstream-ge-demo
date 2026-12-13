@@ -22,7 +22,10 @@ from app.market.analyst_outlook import outlook as analyst_outlook
 from app.market.news_grounding import fetch_qatar_lng_news
 from app.render import v4_charts as ch
 from app.render.forecast_vega import build_sarimax_vega_spec
-from app.synthesis.approval_memo import build_and_publish_memo
+from app.synthesis.approval_memo import (
+    build_and_publish_management_report,
+    build_and_publish_memo,
+)
 
 logger = logging.getLogger("gail.turn_runner")
 
@@ -351,32 +354,39 @@ def build_q6_montecarlo(c: Dict[str, Any], persona: PersonaId, *, is_what_if: bo
     budget_ttf = s["budget_usd_mmbtu"] - (s["months"][0]["lock_in_usd_mmbtu"] - live["winter_futures"][0]["TTF_usd_mmbtu"])
     rs = wd.risk_statement(s)
     spoken = (
-        f"I simulated {s['paths']:,} winter price paths using {s['ttf_annual_vol_pct']:.0f} percent volatility "
-        f"against GAIL's ₹{s['risk_limit_inr_crore']:,.0f} crore risk limit. "
+        f"To decide whether to lock in the price now or buy later, I simulated {s['paths']:,} winter price paths "
+        f"using {s['ttf_annual_vol_pct']:.0f} percent volatility against GAIL's ₹{s['risk_limit_inr_crore']:,.0f} crore risk limit. "
         f"Recommendation: {s['recommended_label']}. {rs} The model frames the risk; the decision is yours."
     )
-    strat_lines = "\n".join(
-        f"- {'✅' if x['id'] == s['recommended_id'] else ('🟢' if x['within_risk_limit'] else '🔴')} {wd.strategy_line(x, s['risk_limit_inr_crore'])}"
+    table_rows = "\n".join(
+        f"| {'**' + x['label'] + '** (Recommended)' if x['id'] == s['recommended_id'] else x['label']} "
+        f"| ₹{x['expected_inr_crore']:,.0f} Cr "
+        f"| ₹{x['p5_inr_crore']:,.0f} – ₹{x['p95_inr_crore']:,.0f} Cr "
+        f"| {'+' if x['p95_overrun_vs_budget_inr_crore'] >= 0 else '-'}₹{abs(x['p95_overrun_vs_budget_inr_crore']):,.0f} Cr "
+        f"| {'Within ₹' + format(s['risk_limit_inr_crore'], ',.0f') + ' Cr limit' if x['within_risk_limit'] else 'Breaches risk limit'} |"
         for x in s["strategies"]
     )
     wait = next(x for x in s["strategies"] if x["id"] == "WAIT")
     rec = next(x for x in s["strategies"] if x["id"] == s["recommended_id"])
     body = (
-        f"**Recommendation: {s['recommended_label']}** ({s['total_cargoes']} cargoes · Approver: **{p['approver_for_lock_all']}**).\n\n"
-        f"{rs}\n\n"
-        f"{strat_lines}\n\n"
+        f"**Decision Question:** Should GAIL **lock in the replacement LNG price now** at winter futures, **lock in 50% now / buy 50% later**, or **buy later** month by month before each contracting deadline?\n\n"
+        f"| Procurement Option | Expected Cost | 5th–95th Percentile | Bad-Winter (P95) vs Budget | Board Risk Limit |\n"
+        f"|---|---|---|---|---|\n"
+        f"{table_rows}\n\n"
+        f"- **Verdict:** **{s['recommended_label']}** ({s['total_cargoes']} cargoes · DoA Approver: **{p['approver_for_lock_all']}**).\n"
+        f"- **Risk trade-off:** {rs}\n"
         f"- **Minimum to lock within limit:** {s['min_cargoes_to_lock']} of {s['total_cargoes']} cargoes · Analyst sanity check: {s['analyst_check']['inside']} of {s['analyst_check']['total']} inside simulated range."
     )
     return AnswerContract(
         screen_id="q6_montecarlo",
-        title="Monte Carlo Decision Engine: What-If Scenario" if is_what_if else "Monte Carlo Decision Engine: Lock In or Wait?",
+        title="Monte Carlo Decision: Lock In Price Now vs. Buy Later (What-If)" if is_what_if else "Monte Carlo Decision: Lock In Price Now vs. Buy Later",
         subtitle=f"{s['paths']:,} paths · {s['ttf_annual_vol_pct']:.0f}% TTF vol · Risk limit ₹{s['risk_limit_inr_crore']:,.0f} Cr · Budget ${s['budget_usd_mmbtu']}/MMBtu · Seed {s['seed']}",
         spoken_summary=spoken,
         markdown_body=body,
         kpis=[
-            KpiTile(label="Recommendation", value=s["recommended_label"].split(":")[0], delta=f"Min lock: {s['min_cargoes_to_lock']}/{s['total_cargoes']} cargoes", tone="good", source_tag="joined"),
-            KpiTile(label="Recommended Cost", value=f"₹{rec['expected_inr_crore']:,.0f} Cr", delta=f"P95: ₹{rec['p95_inr_crore']:,.0f} Cr", tone="good" if rec["within_risk_limit"] else "danger", source_tag="joined"),
-            KpiTile(label="Wait Bad-Winter (P95)", value=f"₹{wait['p95_inr_crore']:,.0f} Cr", delta=f"+₹{wait['p95_overrun_vs_budget_inr_crore']:,.0f} Cr vs budget", tone="danger", source_tag="joined"),
+            KpiTile(label="Decision", value=s["recommended_label"].split(":")[0], delta=f"Min lock: {s['min_cargoes_to_lock']}/{s['total_cargoes']} cargoes", tone="good", source_tag="joined"),
+            KpiTile(label="Lock-In / Rec Cost", value=f"₹{rec['expected_inr_crore']:,.0f} Cr", delta=f"Bad winter P95: ₹{rec['p95_inr_crore']:,.0f} Cr", tone="good" if rec["within_risk_limit"] else "danger", source_tag="joined"),
+            KpiTile(label="Buy-Later Worst Case", value=f"₹{wait['p95_inr_crore']:,.0f} Cr", delta=f"+₹{wait['p95_overrun_vs_budget_inr_crore']:,.0f} Cr vs budget", tone="danger", source_tag="joined"),
             KpiTile(label="DoA Approver", value=p["approver_for_lock_all"], delta=f"Limit ₹{s['risk_limit_inr_crore']:,.0f} Cr", tone="neutral", source_tag="gail"),
         ],
         charts=[
@@ -387,7 +397,7 @@ def build_q6_montecarlo(c: Dict[str, Any], persona: PersonaId, *, is_what_if: bo
         data_note=SAMPLE_NOTE,
         follow_ups=[
             "Prepare the approval memo and stage it in SAP",
-            "Open the What-If simulator to test a ₹1,800 Cr risk limit",
+            "Build a full management report of this analysis",
         ],
         extra={
             "what_if_defaults": {
@@ -595,6 +605,53 @@ def build_hedging_qa(c: Dict[str, Any]) -> AnswerContract:
 
 # --------------------------------------------------------------------------- Intent Router
 
+def build_management_report(
+    c: Dict[str, Any], persona: PersonaId, qa_log: Optional[List[Dict[str, Any]]] = None
+) -> AnswerContract:
+    pr = stage_purchase_requisition(c)
+    sarimax = run_sarimax_cached(24)
+    report = build_and_publish_management_report(c, pr, sarimax, qa_log=qa_log)
+    s = c["strategy"]
+    spoken = (
+        f"I have compiled the complete 8-section executive management report covering the winter supply gap, "
+        f"GAIL's internal position, live market economics, 5-year volatility, analyst outlook, "
+        f"the 10,000-path Monte Carlo lock-in versus buy-later decision, staged SAP requisition {pr['pr_number']}, "
+        f"and HVJ pipeline verification. You can preview, print to PDF, download, or copy the management email summary right from the screen."
+    )
+    body = (
+        f"**Executive Management Report Compiled** (`{report['filename']}`)\n\n"
+        f"- **Sections included:** 1. Winter Supply Gap · 2. Internal Position & Deadlines · 3. Live Market & Contracts · 4. 5-Year Volatility · 5. Analyst Consensus · 6. Monte Carlo (Lock In Now vs. Buy Later) · 7. Staged SAP PR `{pr['pr_number']}` · 8. HVJ Pipeline SARIMAX.\n"
+        f"- **Recommendation:** {s['recommended_label']} ({pr['cargoes']} cargoes, indicative **₹{pr['total_indicative_inr_crore']:,.0f} Cr**).\n"
+        f"- **Distribution:** Click **Preview & Export Report** above to download HTML, Print / Save as PDF, open in GCS, or copy a ready-to-send management email brief."
+    )
+    return AnswerContract(
+        screen_id="management_report",
+        title="Executive Management Report Ready to Send",
+        subtitle=f"All 8 analysis sections + embedded charts · {report['filename']}",
+        spoken_summary=spoken,
+        markdown_body=body,
+        kpis=[
+            KpiTile(label="Sections Compiled", value="8 / 8", delta="Full Q1–Q8 + 8 charts", tone="good", source_tag="joined"),
+            KpiTile(label="Recommendation", value=s["recommended_label"].split(":")[0], delta=f"{pr['cargoes']} cargoes", tone="good", source_tag="joined"),
+            KpiTile(label="Staged SAP PR", value=pr["pr_number"], delta=f"₹{pr['total_indicative_inr_crore']:,.0f} Cr", tone="neutral", source_tag="gail"),
+            KpiTile(label="Cloud Storage", value="Published" if report["published"] else "Local Ready", delta="PDF / HTML / Email", tone="good", source_tag="gail"),
+        ],
+        charts=[],
+        sources=[SRC_BOOK, SRC_GMS, SRC_SAP, SRC_POLICY, _market_src(c["live"]), SRC_ANALYSTS, SRC_SCADA],
+        data_note="Ready for Board / Management distribution. Nothing executes in SAP until human sign-off.",
+        follow_ups=["Back to Monte Carlo decision", "Review GAIL internal position"],
+        extra={
+            "pr": pr,
+            "memo_url": report["url"],
+            "memo_html": report["html"],
+            "memo_published": report["published"],
+            "report_filename": report["filename"],
+            "email_summary": report["email_summary"],
+            "is_management_report": True,
+        },
+    )
+
+
 def _execute_turn_sync(
     query: str,
     *,
@@ -606,15 +663,17 @@ def _execute_turn_sync(
     q = (query or "").strip().lower()
     c = build_context()
 
-    if any(k in q for k in ("why gemini", "why google", "why not bloomberg", "why not chatgpt", "why do we need")):
+    if any(k in q for k in ("architecture", "why gemini", "why google", "why not bloomberg", "why not chatgpt", "why do we need")):
         return build_why_gemini(c)
     if any(k in q for k in ("call option", "insurance", "price cap", "why not hedge", "buy options")):
         return build_hedging_qa(c)
+    if any(k in q for k in ("management report", "build a report", "build report", "send to management", "send it to management", "send it to the management", "executive report", "compile report", "generate report", "brief management", "full report")):
+        return build_management_report(c, persona)
     if any(k in q for k in ("pipeline", "sarimax", "linepack", "line-pack", "chhainsa", "vijaipur", "hvj", "carry")):
         return build_q8_pipeline(persona)
     if any(k in q for k in ("approve", "approval", "stage", "sap order", "purchase req", "memo", "brief the director")):
         return build_q7_approval(c, persona)
-    if any(k in q for k in ("monte carlo", "simulat", "lock in", "recommend", "wait", "three options", "risk limit", "what should we do", "hedge", "what if")):
+    if any(k in q for k in ("monte carlo", "simulat", "lock in", "buy later", "recommend", "wait", "three options", "risk limit", "what should we do", "hedge", "what if")):
         return build_q6_montecarlo(c, persona)
     if any(k in q for k in ("expert", "analyst", "consensus", "forecast", "outlook", "2027")):
         return build_q5_outlook(c, persona)

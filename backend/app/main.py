@@ -24,6 +24,7 @@ from app.contracts import AnswerContract, PersonaId, TurnRequest, WhatIfRequest
 from app.live_session import handle_live_websocket
 from app.turn_runner import (
     build_context,
+    build_management_report,
     build_q7_approval,
     execute_turn_async,
     execute_what_if_async,
@@ -65,6 +66,7 @@ class StageApprovalRequest(BaseModel):
     budget_usd_mmbtu: Optional[float] = None
     lead_time_days: Optional[int] = None
     qatar_restart_month: Optional[str] = None
+    qa_log: Optional[list[dict]] = None
 
 
 @app.get("/health")
@@ -120,6 +122,17 @@ async def api_approval_stage(req: StageApprovalRequest) -> AnswerContract:
         qatar_restart_month=req.qatar_restart_month,
     )
     return build_q7_approval(c, req.persona)
+
+
+@app.post("/api/report/build", response_model=AnswerContract)
+async def api_report_build(req: StageApprovalRequest) -> AnswerContract:
+    c = build_context(
+        risk_limit_inr_crore=req.risk_limit_inr_crore,
+        budget_usd_mmbtu=req.budget_usd_mmbtu,
+        lead_time_days=req.lead_time_days,
+        qatar_restart_month=req.qatar_restart_month,
+    )
+    return build_management_report(c, req.persona, qa_log=req.qa_log)
 
 
 @app.post("/api/approval/{pr_number}/sign")

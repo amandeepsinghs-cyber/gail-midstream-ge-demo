@@ -67,9 +67,9 @@ def build_gail_live_tools() -> List[types.Tool]:
         name="ask_gail",
         description=(
             "Run any GAIL winter LNG supply gap, Dahej inventory, SAP open orders, live Henry Hub/TTF/Brent market, "
-            "5-year price history, analyst consensus, 10,000-path Monte Carlo decision, What-If sensitivity, "
-            "approval memo & SAP PR staging, or HVJ pipeline SARIMAX question. Updates the screen canvas immediately "
-            "and returns the verified spoken_summary."
+            "5-year price history, analyst consensus, 10,000-path Monte Carlo lock-in-now vs buy-later decision, "
+            "What-If sensitivity, approval memo & SAP PR staging, full executive management report generation, "
+            "or HVJ pipeline SARIMAX question. Updates the screen canvas immediately and returns the verified spoken_summary."
         ),
         parameters=types.Schema(
             type="OBJECT",

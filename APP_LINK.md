@@ -6,7 +6,7 @@
 - **Region:** `asia-south1` (Mumbai) · **Vertex AI Live:** `asia-south1` (`gemini-3.8-live`)
 - **Service Account:** `gail-grid-agent@og-agentic-ecosystem.iam.gserviceaccount.com`
 - **Shared Data Lake:** `gs://gail-midstream-ge-demo-datalake`
-- **Deployed Revision:** `gail-decision-intelligence-00003-79x` (13 Dec 2026)
+- **Deployed Revision:** `gail-decision-intelligence-00005-9qp` (13 Dec 2026)
 
 ## Accessing in Browser (Cloud Run IAP Enabled)
 Open directly in Chrome while signed in to **`admin@amandeepsinghs.altostrat.com`**:

@@ -1,6 +1,7 @@
 import { Building2, FileCheck2, Globe, Layers, Lock, SlidersHorizontal } from 'lucide-react';
 import { ReactNode } from 'react';
 import { AnswerContract, KpiTile } from '../contracts/answerContract';
+import { ArchitectureDiagram } from './ArchitectureDiagram';
 import { VegaChart } from './VegaChart';
 
 interface Props {
@@ -169,13 +170,13 @@ export function CanvasPanel({
               Sensitivity Controls
             </button>
           )}
-          {pr && (
+          {Boolean(pr || contract.extra?.memo_html) && (
             <button
               onClick={onOpenMemo}
               className="inline-flex items-center gap-1.5 text-xs font-medium px-3.5 py-2 rounded-md bg-gail-navy text-white hover:opacity-90 transition"
             >
               <FileCheck2 className="w-3.5 h-3.5" />
-              Approval Memo &amp; Sign-Off
+              {contract.extra?.is_management_report ? 'Preview & Export Report' : 'Approval Memo & Sign-Off'}
             </button>
           )}
         </div>
@@ -227,15 +228,20 @@ export function CanvasPanel({
         </div>
       )}
 
-      {/* Vega-Lite Charts */}
+      {/* Visual System Architecture Diagram (Architecture / Why Google Cloud view) */}
+      {contract.screen_id === 'why_gemini' && <ArchitectureDiagram />}
+
+      {/* Vega-Lite Charts — Scrollable container so wide graphs never clip */}
       {contract.charts.length > 0 && (
         <div className={`grid grid-cols-1 ${contract.charts.length > 1 ? 'xl:grid-cols-2' : ''} gap-4`}>
           {contract.charts.map((spec, idx) => (
             <div
               key={`${contract.screen_id}-chart-${idx}`}
-              className="rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5"
+              className="rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 overflow-x-auto max-h-[520px] overflow-y-auto"
             >
-              <VegaChart spec={spec} darkMode={darkMode} />
+              <div className="min-w-[420px]">
+                <VegaChart spec={spec} darkMode={darkMode} />
+              </div>
             </div>
           ))}
         </div>
