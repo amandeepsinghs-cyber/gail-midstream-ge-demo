@@ -162,21 +162,24 @@ export default function App() {
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       {/* Top Bar */}
-      <header className="bg-gail-navy text-white px-5 py-3 flex flex-wrap items-center justify-between gap-3 shadow">
-        <div className="flex items-center gap-3">
-          <img src="/gail-logo.svg" alt="GAIL" className="h-8 bg-white rounded px-1.5 py-0.5" />
+      <header className="bg-white dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3.5">
+          <img src="/gail-logo.svg" alt="GAIL" className="h-7" />
+          <div className="h-5 w-px bg-slate-200 dark:bg-slate-800" />
           <div>
-            <h1 className="text-base font-bold leading-tight">GAIL Gas Supply Decision Intelligence</h1>
-            <p className="text-[11px] text-slate-300">
-              “The Winter Call” · Cloud Run + Gemini Live Voice · 🏢 GAIL Data + 🌐 Live Market
+            <h1 className="text-sm font-semibold tracking-tight text-slate-900 dark:text-white leading-tight">
+              GAIL Gas Supply Decision Intelligence
+            </h1>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              Winter LNG Procurement · Internal Systems + Live Market
             </p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           {/* RBAC Persona Switcher */}
-          <label className="inline-flex items-center gap-1.5 text-xs bg-white/10 px-2.5 py-1.5 rounded-lg">
-            <Shield className="w-3.5 h-3.5 text-amber-300" />
+          <label className="inline-flex items-center gap-1.5 text-xs bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-2.5 py-1.5 rounded-md text-slate-700 dark:text-slate-200">
+            <Shield className="w-3.5 h-3.5 text-slate-500" />
             <select
               value={persona}
               onChange={(e) => setPersona(e.target.value as PersonaId)}
@@ -190,24 +193,26 @@ export default function App() {
 
           <button
             onClick={() => setWhatIfOpen(true)}
-            className="inline-flex items-center gap-1 text-xs bg-gail-saffron px-2.5 py-1.5 rounded-lg font-semibold hover:opacity-95"
+            className="inline-flex items-center gap-1.5 text-xs border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 px-2.5 py-1.5 rounded-md font-medium text-slate-700 dark:text-slate-200 transition"
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
-            What-If
+            Sensitivity
           </button>
 
           <button
             onClick={() => void runQuery('Why do we need Google Cloud for this?')}
-            className="inline-flex items-center gap-1 text-xs bg-white/10 hover:bg-white/20 px-2.5 py-1.5 rounded-lg"
+            className="inline-flex items-center gap-1.5 text-xs border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 px-2.5 py-1.5 rounded-md font-medium text-slate-700 dark:text-slate-200 transition"
           >
             <HelpCircle className="w-3.5 h-3.5" />
-            Why Google Cloud?
+            Architecture
           </button>
 
           <button
             onClick={() => setStageMode((s) => !s)}
-            className={`inline-flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-lg ${
-              stageMode ? 'bg-gail-emerald text-white' : 'bg-white/10 hover:bg-white/20'
+            className={`inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-md font-medium border transition ${
+              stageMode
+                ? 'bg-gail-navy text-white border-gail-navy'
+                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
             }`}
           >
             <Presentation className="w-3.5 h-3.5" />
@@ -216,29 +221,28 @@ export default function App() {
 
           <button
             onClick={() => setDarkMode((d) => !d)}
-            className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20"
-            title="Toggle Dark / Light Boardroom Theme"
+            className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition"
+            title="Toggle Dark / Light Theme"
           >
-            {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
           </button>
         </div>
       </header>
 
       {/* 7-Step Executive Storyboard Rail */}
-      <nav className="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-5 py-2 flex items-center gap-2 overflow-x-auto">
+      <nav className="bg-slate-50/80 dark:bg-slate-900/60 border-b border-slate-200 dark:border-slate-800 px-6 flex items-center gap-1 overflow-x-auto">
         {STORY_STEPS.map((s) => {
           const active = current?.screen_id === s.id;
           return (
             <button
               key={s.id}
               onClick={() => void runQuery(s.prompt)}
-              className={`text-xs font-medium px-3 py-1.5 rounded-lg border whitespace-nowrap transition ${
+              className={`text-xs font-medium px-3 py-2.5 border-b-2 whitespace-nowrap transition ${
                 active
-                  ? 'bg-gail-navy text-white border-gail-navy shadow-sm'
-                  : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-gail-navy'
+                  ? 'border-gail-navy dark:border-white text-gail-navy dark:text-white font-semibold'
+                  : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
               }`}
             >
-              <span className="opacity-70 mr-1 text-[10px] uppercase">{s.stage}</span>
               {s.label}
             </button>
           );
@@ -252,30 +256,30 @@ export default function App() {
         )}
 
         {!current ? (
-          <div className="max-w-3xl mx-auto mt-8 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-8 text-center shadow-sm space-y-5">
-            <span className="inline-block text-xs font-semibold uppercase tracking-wider px-3 py-1 rounded-full bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-200">
-              Qatar LNG Force Majeure · Winter Decision War Room
-            </span>
-            <h2 className="text-2xl sm:text-3xl font-bold text-gail-navy dark:text-white">
+          <div className="max-w-3xl mx-auto mt-10 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-10 text-center space-y-5">
+            <p className="text-[11px] font-semibold uppercase tracking-widest text-slate-400 dark:text-slate-500">
+              Qatar LNG Force Majeure · Winter Procurement Decision
+            </p>
+            <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900 dark:text-white">
               Lock in replacement LNG cargoes now, or wait?
             </h2>
-            <p className="text-sm text-slate-600 dark:text-slate-300 max-w-xl mx-auto leading-relaxed">
-              Speak into the microphone below (Indian English, Hindi, or Hinglish) or click Step 1 on the Executive
-              Storyboard Rail to join GAIL’s contract book, Dahej inventory, and SAP budget with live gas futures and a
-              10,000-path Monte Carlo simulation.
+            <p className="text-sm text-slate-600 dark:text-slate-400 max-w-xl mx-auto leading-relaxed">
+              Speak into the microphone below (Indian English, Hindi, or Hinglish) or select a step above to join
+              GAIL’s contract book, Dahej inventory, and SAP budget with live gas futures and a 10,000-path Monte Carlo
+              simulation.
             </p>
-            <div className="flex flex-wrap justify-center gap-2 pt-2">
+            <div className="flex flex-wrap justify-center gap-3 pt-2">
               <button
                 onClick={() => void runQuery(STORY_STEPS[0].prompt)}
-                className="px-5 py-2.5 rounded-xl bg-gail-navy text-white text-sm font-semibold hover:opacity-95 shadow"
+                className="px-5 py-2.5 rounded-md bg-gail-navy text-white text-xs font-medium hover:opacity-90 transition"
               >
-                Start Storyboard: Q1 Winter Supply Gap
+                Begin Brief: 1. Winter Supply Gap
               </button>
               <button
                 onClick={() => void runQuery(STORY_STEPS[5].prompt)}
-                className="px-5 py-2.5 rounded-xl bg-gail-saffron text-white text-sm font-semibold hover:opacity-95 shadow"
+                className="px-5 py-2.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 transition"
               >
-                Jump to Q6 Monte Carlo Decision
+                Jump to 6. Monte Carlo Decision
               </button>
             </div>
           </div>

@@ -28,6 +28,7 @@ from google.genai import types
 from app.config import (
     DEFAULT_LIVE_MODEL,
     DEFAULT_VOICE,
+    FALLBACK_LIVE_LOCATION,
     FALLBACK_LIVE_MODEL,
     GAIL_MARKET_OFFLINE,
     GCP_PROJECT,
@@ -152,8 +153,8 @@ class GailLiveSessionManager:
             realtime_input_config=types.RealtimeInputConfig(
                 automatic_activity_detection=types.AutomaticActivityDetection(
                     start_of_speech_sensitivity=types.StartSensitivity.START_SENSITIVITY_LOW,
-                    silence_duration_ms=int(os.getenv("GAIL_VAD_SILENCE_MS", "1300")),
-                    prefix_padding_ms=300,
+                    silence_duration_ms=int(os.getenv("GAIL_VAD_SILENCE_MS", "700")),
+                    prefix_padding_ms=200,
                 )
             ),
             context_window_compression=types.ContextWindowCompressionConfig(
@@ -332,11 +333,12 @@ class GailLiveSessionManager:
                 await self._run_fallback_loop("Offline/test mode — using deterministic text channel")
                 return
 
-            client = genai.Client(vertexai=True, project=GCP_PROJECT, location=VERTEX_LIVE_LOCATION)
             model = self.model_name
+            location = VERTEX_LIVE_LOCATION
             failures = 0
             while self.active:
                 try:
+                    client = genai.Client(vertexai=True, project=GCP_PROJECT, location=location)
                     config = self._build_live_config()
                     async with client.aio.live.connect(model=model, config=config) as session:
                         failures = 0
@@ -347,6 +349,7 @@ class GailLiveSessionManager:
                                 "degraded": False,
                                 "session_id": self.session_id,
                                 "model": model,
+                                "location": location,
                                 "voice": self.voice,
                                 "persona": self.persona,
                                 "language": self.language,
@@ -357,14 +360,15 @@ class GailLiveSessionManager:
                             return
                 except Exception as e:
                     failures += 1
-                    logger.warning("[%s] Gemini Live failure %d (%s): %s", self.session_id, failures, model, e)
+                    logger.warning("[%s] Gemini Live failure %d (%s @ %s): %s", self.session_id, failures, model, location, e)
                     if failures == 1 and model != FALLBACK_LIVE_MODEL:
                         model = FALLBACK_LIVE_MODEL
+                        location = FALLBACK_LIVE_LOCATION
                         self.model_name = model
                     if failures >= MAX_CONSECUTIVE_FAILURES:
                         await self._run_fallback_loop(f"Gemini Live unavailable ({type(e).__name__}); text mode active")
                         return
-                    await asyncio.sleep(0.4 * failures)
+                    await asyncio.sleep(0.3 * failures)
         finally:
             self.active = False
             reader_task.cancel()

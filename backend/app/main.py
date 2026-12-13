@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import threading
 from pathlib import Path
 from typing import Optional
 
@@ -26,12 +28,22 @@ from app.turn_runner import (
     execute_turn_async,
     execute_what_if_async,
     sign_purchase_requisition,
+    warm_caches,
 )
+
+
+@contextlib.asynccontextmanager
+async def lifespan(_app: FastAPI):
+    # Pre-warm Yahoo market feed, GCS data lake, Monte Carlo, news, and SARIMAX off the main thread
+    threading.Thread(target=warm_caches, daemon=True).start()
+    yield
+
 
 app = FastAPI(
     title="GAIL Gas Supply Decision Intelligence",
     description="Cloud Run + Gemini Live voice executive decision app for GAIL (India) Limited.",
-    version="0.2.0",
+    version="0.3.0",
+    lifespan=lifespan,
 )
 
 app.add_middleware(

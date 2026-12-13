@@ -6,7 +6,7 @@ REGION="${CLOUD_RUN_REGION:-asia-south1}"
 SERVICE_NAME="${CLOUD_RUN_SERVICE:-gail-decision-intelligence}"
 SERVICE_ACCOUNT="${SERVICE_ACCOUNT:-gail-grid-agent@og-agentic-ecosystem.iam.gserviceaccount.com}"
 GCS_BUCKET="${GCS_DATALAKE_BUCKET:-gail-midstream-ge-demo-datalake}"
-LIVE_LOCATION="${VERTEX_LIVE_LOCATION:-us-central1}"
+LIVE_LOCATION="${VERTEX_LIVE_LOCATION:-asia-south1}"
 DEMO_AS_OF_DATE="${DEMO_AS_OF_DATE:-2026-09-24}"
 
 CMD="${1:-plan}"

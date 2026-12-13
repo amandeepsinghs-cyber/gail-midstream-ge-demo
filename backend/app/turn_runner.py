@@ -6,8 +6,10 @@ renders the structured `AnswerContract` (KPIs, Vega-Lite charts, provenance, SAP
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
+import threading
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
@@ -36,10 +38,12 @@ SAMPLE_NOTE = "GAIL figures are sample data; your systems plug in here."
 
 # In-memory staged PR ledger for demo sign-off workflow (never executes real ERP orders)
 _STAGED_PRS: Dict[str, Dict[str, Any]] = {}
+_CTX_LOCK = threading.Lock()
+_BASE_CTX_CACHE: Dict[str, Any] = {}
 
 
 def _market_src(live: Dict[str, Any]) -> str:
-    return f"🌐 {live.get('source_label', 'Yahoo Finance')}"
+    return f"Market: {live.get('source_label', 'Yahoo Finance')}"
 
 
 def build_context(
@@ -49,8 +53,20 @@ def build_context(
     lead_time_days: Optional[int] = None,
     qatar_restart_month: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Assemble full analytical context with optional What-If overrides (never mutates cached base)."""
+    """Assemble full analytical context; caches default context per live-price refresh (<5 ms)."""
+    is_default = (
+        risk_limit_inr_crore is None
+        and budget_usd_mmbtu is None
+        and lead_time_days is None
+        and (qatar_restart_month is None or qatar_restart_month == "none")
+    )
     live = yahoo_feed.live_snapshot()
+    cache_key = f"{live.get('as_of_ist')}|{live.get('source_mode')}"
+    if is_default:
+        with _CTX_LOCK:
+            if _BASE_CTX_CACHE.get("key") == cache_key:
+                return _BASE_CTX_CACHE["ctx"]
+
     hist = yahoo_feed.price_history(5)
     book = gail_data.contract_book()
     plan = gail_data.supply_plan()
@@ -70,7 +86,7 @@ def build_context(
     strat = wd.evaluate_strategies(live, hist["rows"], outl["consensus_usd_mmbtu"]["TTF"], gap, book, pol)
     strat["analyst_check"] = wd.analysts_inside_fan(strat["ttf_fan_12m"], outl["forecasts"])
     position = wd.internal_position(plan, book, pol, sap, gap, strat, live["usdinr"])
-    return {
+    ctx = {
         "live": live,
         "hist": hist,
         "book": book,
@@ -83,6 +99,22 @@ def build_context(
         "strategy": strat,
         "position": position,
     }
+    if is_default:
+        with _CTX_LOCK:
+            _BASE_CTX_CACHE["key"] = cache_key
+            _BASE_CTX_CACHE["ctx"] = ctx
+    return ctx
+
+
+def warm_caches() -> None:
+    """Pre-warm Yahoo feed, GCS internal files, Monte Carlo, news, and SARIMAX on startup."""
+    try:
+        build_context()
+        fetch_qatar_lng_news()
+        run_sarimax_cached(24)
+        logger.info("Startup cache warmup complete")
+    except Exception as e:
+        logger.warning("Startup cache warmup partial: %s", e)
 
 
 def _mask_commercial(persona: PersonaId) -> bool:
@@ -563,14 +595,14 @@ def build_hedging_qa(c: Dict[str, Any]) -> AnswerContract:
 
 # --------------------------------------------------------------------------- Intent Router
 
-async def execute_turn_async(
+def _execute_turn_sync(
     query: str,
     *,
     session_id: str = "default",
     persona: PersonaId = "director_marketing",
     language: str = "en",
 ) -> AnswerContract:
-    """Route natural-language or button prompt to the deterministic GAIL engine."""
+    """Synchronous deterministic router (run off the asyncio event loop via asyncio.to_thread)."""
     q = (query or "").strip().lower()
     c = build_context()
 
@@ -595,11 +627,27 @@ async def execute_turn_async(
     return build_q1_gap(c, persona)
 
 
-async def execute_what_if_async(req: WhatIfRequest) -> AnswerContract:
-    c = build_context(
-        risk_limit_inr_crore=req.risk_limit_inr_crore,
-        budget_usd_mmbtu=req.budget_usd_mmbtu,
-        lead_time_days=req.lead_time_days,
-        qatar_restart_month=req.qatar_restart_month,
+async def execute_turn_async(
+    query: str,
+    *,
+    session_id: str = "default",
+    persona: PersonaId = "director_marketing",
+    language: str = "en",
+) -> AnswerContract:
+    """Non-blocking turn dispatcher so WebSocket audio frames are never stalled."""
+    return await asyncio.to_thread(
+        _execute_turn_sync, query, session_id=session_id, persona=persona, language=language
     )
-    return build_q6_montecarlo(c, req.persona, is_what_if=True)
+
+
+async def execute_what_if_async(req: WhatIfRequest) -> AnswerContract:
+    def _run() -> AnswerContract:
+        c = build_context(
+            risk_limit_inr_crore=req.risk_limit_inr_crore,
+            budget_usd_mmbtu=req.budget_usd_mmbtu,
+            lead_time_days=req.lead_time_days,
+            qatar_restart_month=req.qatar_restart_month,
+        )
+        return build_q6_montecarlo(c, req.persona, is_what_if=True)
+
+    return await asyncio.to_thread(_run)

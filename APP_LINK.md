@@ -3,19 +3,20 @@
 - **Service URL:** https://gail-decision-intelligence-349946979746.asia-south1.run.app
 - **Stage Mode URL:** https://gail-decision-intelligence-349946979746.asia-south1.run.app/?stage=1
 - **Project:** `og-agentic-ecosystem` (`349946979746`)
-- **Region:** `asia-south1` (Mumbai) · **Vertex AI Live:** `us-central1`
+- **Region:** `asia-south1` (Mumbai) · **Vertex AI Live:** `asia-south1` (`gemini-3.8-live`)
 - **Service Account:** `gail-grid-agent@og-agentic-ecosystem.iam.gserviceaccount.com`
 - **Shared Data Lake:** `gs://gail-midstream-ge-demo-datalake`
-- **Deployed Revision:** `gail-decision-intelligence-00002-wrp` (13 Dec 2026)
+- **Deployed Revision:** `gail-decision-intelligence-00003-79x` (13 Dec 2026)
 
-## Accessing in Browser (IAM-Protected Org Policy)
-Because `og-agentic-ecosystem` restricts `allUsers` IAM binding by org policy, open locally with one command:
+## Accessing in Browser (Cloud Run IAP Enabled)
+Open directly in Chrome while signed in to **`admin@amandeepsinghs.altostrat.com`**:
+- **App:** https://gail-decision-intelligence-349946979746.asia-south1.run.app
+- **Stage Mode:** https://gail-decision-intelligence-349946979746.asia-south1.run.app/?stage=1
 
+To grant another user access:
 ```bash
-gcloud run services proxy gail-decision-intelligence \
-  --project=og-agentic-ecosystem \
-  --region=asia-south1 \
-  --port=8080
+gcloud beta iap web add-iam-policy-binding \
+  --resource-type=cloud-run --region=asia-south1 \
+  --service=gail-decision-intelligence --project=og-agentic-ecosystem \
+  --member="user:<email>" --role="roles/iap.httpsResourceAccessor"
 ```
-
-Then open **http://localhost:8080** (or **http://localhost:8080/?stage=1** for Stage Mode) in Chrome.
